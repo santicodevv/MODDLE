@@ -1,6 +1,16 @@
-# MODDLE — Academic Management System
+# MODDLE — Academic Management System Integrated with Moodle
 
-An academic management platform integrated with **Moodle** for educational institutions. It provides role-based academic administration, bidirectional Moodle synchronization, grade management, academic projections, payment integration, advanced reporting, and digitally verifiable official transcripts.
+> Academic management system for SEBTI that extends Moodle: academic periods, grades, subprogram re-enrolment, academic projection, reporting, digitally verifiable official transcripts, and payments.
+
+[![CI](https://github.com/santicodevv/MODDLE/actions/workflows/ci.yml/badge.svg)](https://github.com/santicodevv/MODDLE/actions/workflows/ci.yml)
+[![Secrets](https://github.com/santicodevv/MODDLE/actions/workflows/secretos.yml/badge.svg)](https://github.com/santicodevv/MODDLE/actions/workflows/secretos.yml)
+
+| | |
+|---|---|
+| **Production (API)** | <https://moddle-production-4be1.up.railway.app/api> — Railway |
+| **Frontend** | Vercel (auto-deploy from `main`) |
+| **Database** | Neon (PostgreSQL) |
+| **Board** | [Jira SEB](https://welin1924-1793141597420.atlassian.net/jira/software/projects/SEB/boards/5) |
 
 ---
 
@@ -8,12 +18,12 @@ An academic management platform integrated with **Moodle** for educational insti
 
 - **Authentication & Access Control**: JWT authentication, **Microsoft Azure AD (OAuth2 SSO)** with optional institutional email domain restrictions, and Role-Based Access Control (`STUDENT`, `TEACHER`, `ADMIN`).
 - **Bidirectional Moodle Sync**: Mirror entities + Outbox pattern backed by Redis and Bull queues, plus incoming Moodle webhooks and audit trails.
-- **Academic Management**: Full lifecycle management for academic periods (`planned`, `open`, `closed`), courses, grades, and student re-enrolments.
-- **Academic Projections**: Track and project student academic progress across programs and courses.
-- **Payments Integration**: Integration with KNOROOMS / GoHighLevel for student payment status and billing workflows.
+- **Academic Management**: Full lifecycle management for academic periods (`planned`, `open`, `closed`), courses, grades, and student re-enrolments by subprogram (students select courses and admins approve, reject, or apply them in Moodle).
+- **Academic Projections**: Programs, subprograms, curricula, course/level demand analysis, and student × course grade matrices.
+- **Payments Integration**: Student invoices and billing workflows via the Knorooms (GoHighLevel) payments API.
 - **Advanced Reporting**: Generate student, course, period, and institutional summary reports with **Excel** and **PDF** export.
-- **Official Transcripts**: PDF transcript generation with **QR code** and **SHA-256** cryptographic verification, plus document revocation support.
-- **Observability & Security**: Structured logging with Winston, Kubernetes-ready health checks (Terminus), Helmet security headers, and rate limiting.
+- **Official Transcripts**: PDF transcript generation with **QR code** and **SHA-256** cryptographic verification, publicly verifiable and revocable.
+- **Observability & Security**: Change auditing, structured logging with Winston, Kubernetes-ready health checks (DB, memory, liveness/readiness), Helmet security headers, and rate limiting.
 
 ---
 
@@ -21,56 +31,75 @@ An academic management platform integrated with **Moodle** for educational insti
 
 | Layer | Technologies |
 |-------|--------------|
-| **Frontend** | React 19, TypeScript, Vite 7, React Router 7 |
-| **UI & Styling** | Tailwind CSS 4, Radix UI, Base UI, shadcn, Lucide Icons |
-| **State, Forms & Data** | TanStack Query, TanStack Table, React Hook Form, Zod, Axios |
-| **Backend** | NestJS 11 (Node.js), TypeScript |
-| **Database & ORM** | PostgreSQL 16, TypeORM |
-| **Cache & Queues** | Redis 7, Bull |
-| **Documents & Exports** | PDFKit, ExcelJS, QRCode |
-| **API Documentation** | Swagger / OpenAPI |
-| **Infrastructure** | Docker, Docker Compose, Railway (Backend), Vercel (Frontend) |
+| **Frontend** | React 19, TypeScript, Vite 7, Tailwind CSS 4, TanStack Query 5, TanStack Table, React Hook Form, Zod, React Router 7 |
+| **UI Components** | Radix UI, Base UI, shadcn, Lucide Icons |
+| **Backend** | NestJS 11 (Node.js), TypeScript, TypeORM 0.3, Passport (JWT + Microsoft) |
+| **Data & Queues** | PostgreSQL (Neon in production), Redis 7 + Bull |
+| **Documents & Exports** | ExcelJS, PDFKit, QRCode |
+| **API Documentation** | Swagger / OpenAPI at `/api/docs` |
+| **CI / Security** | GitHub Actions: lint, build & tests, Jira ticket check, secret scanning (gitleaks) |
 
 ---
 
 ## Prerequisites
 
-- **Node.js** >= 18.x (recommended 20.x+)
-- **Docker** and **Docker Compose** (for local PostgreSQL, Redis, and PgAdmin)
-- **PostgreSQL** 14+ (or via Docker / managed service such as Railway, Neon, or Supabase)
-- **Redis** 7+ (or via Docker)
+- **Node.js** 20 (matches CI)
+- **Docker** and **Docker Compose** (local PostgreSQL and Redis)
+- Access to a **Moodle** instance with a *web services* token to synchronize data
 
 ---
 
-## Quick Start
+## Local Setup
+
+### 1. PostgreSQL & Redis
+
+`docker-compose.yml` uses `moddle_db` / `moddle_user` / `moddle_pass` by default on ports `5432` and `6379`:
 
 ```bash
-# 1. Clone the repository
-git clone <repository-url>
-cd moddle
-
-# 2. Configure environment variables
-cp backend/.env.example backend/.env
-# Edit backend/.env and frontend/.env with your local values
-
-# 3. Start infrastructure services with Docker
 docker compose up -d postgres redis
-
-# 4. Backend — install dependencies, seed roles, and start dev server
-cd backend
-npm install
-npm run seed:roles          # Seeds initial roles (STUDENT, TEACHER, ADMIN)
-npm run start:dev           # Starts NestJS API on http://localhost:3000
-
-# 5. Frontend — in a separate terminal
-cd frontend
-npm install
-npm run dev                 # Starts Vite dev server on http://localhost:5173
 ```
 
----
+If either port is already in use, pass custom ports **in the same command**. Docker Compose does not read `backend/.env`; it only reads variables from your shell or a root `.env` file:
 
-## Development URLs
+```bash
+DB_PORT=55432 REDIS_PORT=56379 docker compose up -d postgres redis
+```
+
+Then set the same values for `DB_PORT` and `REDIS_PORT` in `backend/.env` (step 2).
+
+### 2. Backend (port 3000)
+
+```bash
+cd backend
+cp .env.example .env
+```
+
+Edit `backend/.env` for local development:
+
+- Set `NODE_ENV=development` to enable TypeORM `synchronize` (auto-creates tables). In `production`, migrations are applied on startup.
+- Comment out `DATABASE_URL` and uncomment the `DB_*` variables. When `DATABASE_URL` is defined, it always takes precedence and connects with SSL.
+- If you changed ports in step 1, set the same `DB_PORT` and add `REDIS_PORT=<port>` (not included in the template by default).
+- Set `MOODLE_URL` and `MOODLE_TOKEN` for your test Moodle instance.
+
+```bash
+npm install
+npm run seed:roles        # Seeds initial roles (STUDENT, TEACHER, ADMIN)
+npm run sync:moodle       # (Optional) Syncs categories, courses, and users from Moodle
+npm run start:dev
+```
+
+### 3. Frontend (port 5173)
+
+In a separate terminal:
+
+```bash
+cd frontend
+echo "VITE_API_URL=http://localhost:3000/api" > .env.local
+npm install
+npm run dev
+```
+
+### Local Development URLs
 
 | Service | URL |
 |---------|-----|
@@ -88,54 +117,27 @@ npm run dev                 # Starts Vite dev server on http://localhost:5173
 
 See [`backend/.env.example`](backend/.env.example) for a complete template.
 
-```env
-NODE_ENV=development
-PORT=3000
+| Variable | Description |
+|----------|-------------|
+| `NODE_ENV` | `development` (auto-syncs schema) or `production` (runs migrations) |
+| `PORT` | HTTP port (`3000`) |
+| `DATABASE_URL` | Full PostgreSQL connection string with SSL (Neon). Takes precedence over `DB_*` |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Local PostgreSQL connection when `DATABASE_URL` is not set |
+| `REDIS_HOST`, `REDIS_PORT` / `REDIS_URL` | Bull queues and token blacklist |
+| `JWT_SECRET`, `JWT_EXPIRATION` | JWT signing secret and token lifetime |
+| `CORS_ORIGINS` | Comma-separated list of allowed origins |
+| `FRONTEND_URL` | Redirect target after Microsoft SSO login |
+| `APP_BASE_URL` | Public API URL used in transcript QR codes |
+| `MICROSOFT_TENANT_ID`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_CALLBACK_URL` | Azure AD OAuth2 SSO configuration |
+| `ALLOWED_EMAIL_DOMAIN` | Optional allowed email domain for SSO |
+| `MOODLE_URL`, `MOODLE_TOKEN`, `MOODLE_WEBHOOK_SECRET` | Moodle web services and webhook integration |
+| `PAYMENTS_API_URL`, `PAYMENTS_API_TOKEN`, `PAYMENTS_LOCATION_ID` | Knorooms / GoHighLevel payments API |
 
-# Database — Option 1: Connection URL (recommended for Railway/Neon/Supabase)
-# DATABASE_URL=postgresql://user:password@host:5432/database?sslmode=require
+### Frontend (`frontend/.env.local`)
 
-# Database — Option 2: Individual variables (local development)
-DB_HOST=localhost
-DB_PORT=5432
-DB_USER=moddle_user
-DB_PASSWORD=moddle_pass
-DB_NAME=moddle_db
-
-# Redis
-REDIS_HOST=localhost
-REDIS_PORT=6379
-
-# JWT
-JWT_SECRET=change-this-to-a-long-random-secret
-JWT_EXPIRATION=8h
-
-# CORS
-CORS_ORIGINS=http://localhost:5173,http://localhost:3000
-
-# Microsoft Azure AD (OAuth2 SSO)
-MICROSOFT_TENANT_ID=common
-ALLOWED_EMAIL_DOMAIN=your-university.edu
-MICROSOFT_CLIENT_ID=your-client-id
-MICROSOFT_CLIENT_SECRET=your-client-secret
-MICROSOFT_CALLBACK_URL=http://localhost:3000/api/auth/microsoft/callback
-
-# Moodle Integration
-MOODLE_URL=https://your-moodle.edu/moodle
-MOODLE_TOKEN=your-moodle-ws-token
-MOODLE_WEBHOOK_SECRET=your-webhook-secret
-
-# Payments (KNOROOMS / GoHighLevel)
-PAYMENTS_API_URL=https://services.leadconnectorhq.com
-PAYMENTS_API_TOKEN=your-private-integration-token
-PAYMENTS_LOCATION_ID=your-location-id
-```
-
-### Frontend (`frontend/.env`)
-
-```env
-VITE_API_URL=http://localhost:3000/api
-```
+| Variable | Description |
+|----------|-------------|
+| `VITE_API_URL` | Backend API base URL (e.g., `http://localhost:3000/api`) |
 
 ---
 
@@ -146,21 +148,23 @@ moddle/
 ├── backend/
 │   ├── src/
 │   │   ├── common/                  # Shared decorators, guards, filters, interceptors
-│   │   ├── config/                  # Database, TypeORM data-source, and Redis configs
+│   │   ├── config/                  # Database, TypeORM data-source, grading, and Redis configs
 │   │   ├── migrations/              # TypeORM database migrations
 │   │   └── modules/
 │   │       ├── academic/            # Periods, courses, grades, student grades, re-enrolment
-│   │       ├── academic-projection/ # Student curriculum & academic projections
+│   │       ├── academic-projection/ # Programs, subprograms, curricula, demand & grade matrix
 │   │       ├── auth/                # JWT & Microsoft Azure AD OAuth2 authentication
 │   │       ├── grades/              # Grade management endpoints
-│   │       ├── health/              # Terminus health checks (DB, liveness, readiness)
+│   │       ├── health/              # Health checks (DB, memory, liveness, readiness)
 │   │       ├── moodle-integration/  # Moodle API client, sync service, mirror entities
-│   │       ├── payments/            # KNOROOMS / GoHighLevel payments integration
+│   │       ├── payments/            # Knorooms / GoHighLevel invoices & payments
 │   │       ├── reports/             # Excel & PDF reporting engine
-│   │       ├── sync/                # Outbox processing, audit logs, integration status
+│   │       ├── sync/                # Outbox, Bull queues, scheduler, audit logs, CLI commands
 │   │       ├── transcripts/         # Official PDF transcripts with QR & SHA-256 verification
 │   │       ├── users/               # User & role management
 │   │       └── webhooks/            # Incoming Moodle webhook handlers
+│   ├── scripts/                     # One-off operational scripts
+│   ├── test/                        # E2E tests
 │   ├── Dockerfile
 │   └── package.json
 ├── frontend/
@@ -169,10 +173,10 @@ moddle/
 │   │   │   ├── providers/           # AuthContext and global providers
 │   │   │   └── router/              # AppRouter, routes, ProtectedRoute, GuestRoute, RoleGuard
 │   │   ├── modules/
-│   │   │   ├── admin/               # Admin dashboard, users, courses, sync, reports
+│   │   │   ├── admin/               # Dashboard, users, courses, periods, grades, sync, audit, payments, transcripts
 │   │   │   ├── auth/                # Login, registration, SSO flows
-│   │   │   ├── student/             # Student dashboard, grades, re-enrolments, projections
-│   │   │   └── teacher/             # Teacher dashboard, assigned courses, grading
+│   │   │   ├── student/             # Courses, grades, re-enrolments, payments, transcripts
+│   │   │   └── teacher/             # Assigned courses and grading
 │   │   └── shared/
 │   │       ├── api/                 # Shared API clients
 │   │       ├── components/          # Layout, forms, profile, reusable UI components
@@ -192,63 +196,25 @@ moddle/
 
 Full interactive documentation is available via Swagger UI at `http://localhost:3000/api/docs`.
 
-### Authentication
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/auth/login` | Sign in with email and password |
-| `POST` | `/api/auth/register` | Register a new user |
-| `POST` | `/api/auth/refresh` | Refresh access token |
-| `GET` | `/api/auth/microsoft` | Initiate Microsoft Azure AD SSO login |
-
-### Academic Periods
-| Method | Endpoint | Roles | Description |
-|--------|----------|-------|-------------|
-| `GET` | `/api/periods` | All | List academic periods |
-| `POST` | `/api/periods` | `ADMIN` | Create a new period |
-| `POST` | `/api/periods/:id/open` | `ADMIN` | Open a period |
-| `POST` | `/api/periods/:id/close` | `ADMIN` | Close a period |
-
-### Grades
-| Method | Endpoint | Roles | Description |
-|--------|----------|-------|-------------|
-| `POST` | `/api/grades` | `TEACHER`, `ADMIN` | Record a grade |
-| `PATCH` | `/api/grades/:id` | `TEACHER`, `ADMIN` | Update a grade |
-| `GET` | `/api/grades/student/:id` | `STUDENT*`, `TEACHER`, `ADMIN` | View student grades |
-| `GET` | `/api/grades/course/:id` | `TEACHER`, `ADMIN` | View grades by course |
-
-### Reports
-| Method | Endpoint | Roles | Description |
-|--------|----------|-------|-------------|
-| `GET` | `/api/reports/grades/by-student/:id` | `STUDENT*`, `TEACHER`, `ADMIN` | Student grade report |
-| `GET` | `/api/reports/grades/by-course/:id` | `TEACHER`, `ADMIN` | Course grade report |
-| `GET` | `/api/reports/grades/by-period/:id` | `ADMIN` | Period grade report |
-| `GET` | `/api/reports/global/summary` | `ADMIN` | Global institutional summary |
-
-> Append `?format=excel` or `?format=pdf` to export reports.
-
-### Transcripts
-| Method | Endpoint | Roles | Description |
-|--------|----------|-------|-------------|
-| `POST` | `/api/transcripts` | `ADMIN` | Generate an official transcript |
-| `GET` | `/api/transcripts/:id/download` | `STUDENT*`, `ADMIN` | Download transcript PDF |
-| `GET` | `/api/transcripts/verify/:hash` | **Public** | Verify document authenticity |
-| `PATCH` | `/api/transcripts/:id/revoke` | `ADMIN` | Revoke an issued transcript |
-
-### Health Checks
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/health` | Overall service status |
-| `GET` | `/api/health/db` | Database connectivity status |
-| `GET` | `/api/health/live` | Liveness probe |
-| `GET` | `/api/health/ready` | Readiness probe |
-
-*\*Students can only access their own records.*
+| Prefix | Purpose |
+|--------|---------|
+| `/api/auth` | Login, registration, token refresh, Microsoft Azure AD SSO |
+| `/api/periods` | Academic period lifecycle (`planned`, `open`, `closed`) |
+| `/api/grades` | Grade recording, updates, and queries by student or course |
+| `/api/re-enrolments` | Student re-enrolment requests and admin approval |
+| `/api/academic-projection` | Programs, subprograms, curricula, demand, and grade matrix |
+| `/api/reports` | Student, course, period, and global reports (`?format=excel` or `?format=pdf`) |
+| `/api/transcripts` | Generation, download, revocation; `verify/:hash` is **public** |
+| `/api/payments` | Student invoices and payment management |
+| `/api/sync`, `/api/integrations/moodle`, `/api/audit` | Manual sync, status, reconciliation, and audit logs |
+| `/api/integrations/moodle/webhook` | Moodle webhook (**public**, validated via `MOODLE_WEBHOOK_SECRET`) |
+| `/api/health` | `/`, `db`, `memory`, `live`, `ready` (**public**) |
 
 ---
 
 ## Available Scripts
 
-### Backend (from `/backend`)
+### Backend (`backend/`)
 
 ```bash
 # Development & Build
@@ -272,7 +238,7 @@ npm run test               # Run unit tests
 npm run test:e2e           # Run end-to-end tests
 ```
 
-### Frontend (from `/frontend`)
+### Frontend (`frontend/`)
 
 ```bash
 npm run dev                # Start Vite development server (:5173)
@@ -310,12 +276,28 @@ npm run lint               # Run ESLint
 
 ### Synchronization Pattern
 
+Writes to Moodle use the *outbox* pattern: changes are saved to the local database and recorded in `outbox_events`; a Bull worker dispatches them to Moodle with retries, and the mirror tables (`moodle_*`) are updated via sync or webhook.
+
 ```text
 App ──► local_grades ──► outbox_events ──► Bull Queue (Redis) ──► Moodle API
                                                    │
                                                    ▼
                                          moodle_grades (mirror)
 ```
+
+---
+
+## Workflow
+
+The team uses **Scrum** (2-week sprints) on the [Jira SEB board](https://welin1924-1793141597420.atlassian.net/jira/software/projects/SEB/boards/5). See [docs/SCRUM.md](docs/SCRUM.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for full details.
+
+1. Pick a `SEB-<n>` ticket and move it to *In Progress*.
+2. Create a branch with the ticket key: `feature/SEB-12-description` (or `fix/`, `test/`, `docs/`, `chore/`).
+3. Include the ticket key in commits: `feat(auth): SEB-12 description`.
+4. Open a PR (`gh pr create`): the ticket automatically moves to *In Review*.
+5. The repo owner (`santicodevv`) reviews and merges; the ticket automatically moves to *Done*.
+
+`main` is protected: direct pushes are disabled and all changes must go through a PR with passing *Frontend*, *Backend*, *Jira Ticket*, and *Secret Scan* checks. Only the owner has direct write access; other contributors work from a *fork*.
 
 ---
 
